@@ -4,6 +4,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -94,17 +95,18 @@ object RepoMods {
 
     val launchOptionDialog = MutableStateFlow(false)
 
-    fun downloadBepInEx() {
+    /** Returns the running install, or null when there is nothing to do or it cannot start. */
+    fun downloadBepInEx(): Deferred<Boolean>? {
         val url = "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.4/BepInEx_win_x64_5.4.23.4.zip"
         if (isBepInExInstallationComplete(SettingsManager.gameFolder)) {
-            return
+            return null
         }
 
         val gameFolder = SettingsManager.gameFolder
         val gameFolderError = validateNuclearOptionGameFolder(gameFolder)
         if (gameFolderError != null || gameFolder == null) {
             reportNommError("Cannot install BepInEx", gameFolderError ?: "The game folder is not configured.")
-            return
+            return null
         }
 
         if (System.getProperty("os.name").lowercase().let {
@@ -113,13 +115,11 @@ object RepoMods {
             launchOptionDialog.update { true }
         }
 
-        Installer.installMod(
-            modId = "BepInEx",
+        return Installer.install(
+            modId = BEPINEX_ID,
             url = url,
-            dir = gameFolder,
             hash = null,
             gameFolder = gameFolder,
-            isBepInEx = true,
             onError = { error ->
                 reportNommError("BepInEx installation failed", error.message ?: "See the terminal for details.")
             },
@@ -138,30 +138,27 @@ object RepoMods {
                 }
                 LocalMods.refresh()
             }
-        )
+        ) { staging -> Installer.installBepInEx(staging, gameFolder) }
     }
 
-    fun installMod(id: String, version: Version?, processing: MutableSet<String> = mutableSetOf()) {
-        if (id in processing) return
+    /**
+     * Installs a mod and whatever it depends on. Returns the running install, or null when there is nothing to do or
+     * it cannot start.
+     */
+    fun installMod(id: String, version: Version?, processing: MutableSet<String> = mutableSetOf()): Deferred<Boolean>? {
+        if (id in processing) return null
         processing.add(id)
 
-        val extension = mods.value[id] ?: return
+        val extension = mods.value[id] ?: return null
         val targetArtifact = version?.let { v -> extension.artifacts.find { it.version == v } }
             ?: extension.artifacts.maxByOrNull { it.version }
-            ?: return
+            ?: return null
 
-        val installedMod = LocalMods.mods[id]
-        val enableAfterInstall = shouldEnableAfterInstall(
-            wasInstalled = installedMod != null,
-            wasEnabled = installedMod?.enabled == true,
-        )
-        if (installedMod != null) {
-            val currentVersion = installedMod.artifact?.version
-            if (currentVersion != null && currentVersion == targetArtifact.version) return
-        }
+        val currentVersion = LocalMods.mods[id]?.artifact?.version
+        if (currentVersion != null && currentVersion == targetArtifact.version) return null
 
-        targetArtifact.dependencies.forEach { installMod(it.id, null, processing) }
-        targetArtifact.extends?.let { installMod(it.id, null, processing) }
+        val dependencies = (targetArtifact.dependencies + listOfNotNull(targetArtifact.extends))
+            .mapNotNull { installMod(it.id, null, processing) }
 
         val downloadUrl = targetArtifact.resolvedDownloadUrl
         if (downloadUrl == null) {
@@ -169,81 +166,106 @@ object RepoMods {
                 "Cannot install ${extension.displayName}",
                 "This version has no download link in the manifest."
             )
-            return
+            return null
         }
 
-        installMod(extension.id, downloadUrl, targetArtifact.hash) { dir ->
-            val metaData = ModMeta(
-                id = id,
-                artifact = targetArtifact,
+        return installMod(
+            ModMeta(id = id, artifact = targetArtifact),
+            downloadUrl,
+            targetArtifact.hash,
+            dependencies,
+        ) { installed ->
+            shouldEnableAfterInstall(
+                wasInstalled = installed != null,
+                wasEnabled = installed?.enabled == true,
             )
-
-            runCatching {
-                File(dir, "meta.json").writeText(json.encodeToString(metaData))
-                LocalMods.refresh()
-                if (enableAfterInstall) {
-                    LocalMods.mods[id]?.enable()
-                }
-            }
         }
     }
 
 
+    /** [shouldEnable] receives the version that is being replaced, as it is when the new one is ready. */
     fun installMod(
-        id: String, url: String, hash: String? = null, onSuccess: (dir: File) -> Unit = {
-
-        }
-    ) {
+        meta: ModMeta,
+        url: String,
+        hash: String?,
+        dependencies: List<Deferred<Boolean>> = emptyList(),
+        shouldEnable: (installed: ModMeta?) -> Boolean,
+    ): Deferred<Boolean>? {
         val gameFolder = SettingsManager.gameFolder
         val gameFolderError = validateNuclearOptionGameFolder(gameFolder)
         if (gameFolderError != null || gameFolder == null) {
             reportNommError("Cannot install mod", gameFolderError ?: "The game folder is not configured.")
-            return
+            return null
         }
 
-        val bepinexFolder = SettingsManager.bepInExFolder
-        if (!isBepInExInstallationComplete(SettingsManager.gameFolder) || bepinexFolder == null) {
-            downloadBepInEx()
-            return
-        }
-
-        val bepinexFolderError = validateWritableDirectory(bepinexFolder)
-        if (bepinexFolderError != null) {
-            reportNommError("Cannot install mod", bepinexFolderError)
-            return
-        }
-
-
-        val installedMod = LocalMods.mods[id]
-        val wasEnabled = installedMod?.enabled == true
-        installedMod?.disable()
-
-        val disabledFolder = File(bepinexFolder, "disabledPlugins")
-        if (!disabledFolder.isDirectory && !disabledFolder.mkdirs()) {
-            reportNommError("Cannot install mod", "Could not create ${disabledFolder.absolutePath}.")
-            return
-        }
-        val dir = try {
-            resolveArchiveEntry(disabledFolder, id)
-        } catch (e: SecurityException) {
-            reportNommError("Cannot install mod", e.message ?: "Invalid mod id: $id")
-            return
-        }
-
-        if (dir.exists() && !dir.deleteRecursively()) {
-            reportNommError("Cannot install mod", "Could not remove the previous install for $id.")
-            return
-        }
-
-        Installer.installMod(id, url, dir, hash, gameFolder, onError = {
-            if (wasEnabled) {
-                LocalMods.mods[id]?.enable()
+        val bepinexFolder = File(gameFolder, "BepInEx")
+        val bepinexInstall = if (isBepInExInstallationComplete(gameFolder)) {
+            val bepinexFolderError = validateWritableDirectory(bepinexFolder)
+            if (bepinexFolderError != null) {
+                reportNommError("Cannot install mod", bepinexFolderError)
+                return null
             }
-            reportNommError("Mod installation failed", it.message ?: "See the terminal for details.")
-        }) {
-            onSuccess(dir)
+            null
+        } else {
+            downloadBepInEx() ?: return null
+        }
+
+        val disabledTarget = try {
+            resolveArchiveEntry(File(bepinexFolder, "disabledPlugins"), meta.id)
+        } catch (e: SecurityException) {
+            reportNommError("Cannot install mod", e.message ?: "Invalid mod id: ${meta.id}")
+            return null
+        }
+
+        return Installer.install(
+            modId = meta.id,
+            url = url,
+            hash = hash,
+            gameFolder = gameFolder,
+            dependencies = dependencies + listOfNotNull(bepinexInstall),
+            onError = { error ->
+                reportNommError("Could not install ${meta.id}", error.message ?: "See the terminal for details.")
+            },
+        ) { staging ->
+            if (!isBepInExInstallationComplete(gameFolder)) error("BepInEx is not installed.")
+            File(staging, "meta.json").writeText(json.encodeToString(meta))
+
+            val installed = LocalMods.mods[meta.id]
+            val enable = shouldEnable(installed)
+            val addons = installed?.file?.let { installedFile ->
+                val tracked = LocalMods.mods.values
+                    .filter { it.artifact?.extends?.id == meta.id }
+                    .mapNotNull { it.file }
+                    .filter { it.startsWith(installedFile) }
+                // Also preserve local/unidentified add-ons inside the mod's addons/ directory.
+                val localInDir = File(installedFile, "addons").listFiles()?.toList().orEmpty()
+                (tracked + localInDir).distinctBy { it.canonicalFile }
+            }.orEmpty()
+
+            try {
+                Installer.replaceMod(
+                    staging = staging,
+                    target = updateTarget(installed, meta) ?: disabledTarget,
+                    installed = installed?.file,
+                    addons = addons,
+                )
+            } finally {
+                LocalMods.loadInstalledModMetas()
+            }
+
+            LocalMods.mods[meta.id]?.run {
+                if (enable) enable() else disable()
+                giveNOSMRnommpack()
+            }
         }
     }
+}
+
+/** An update stays where the old version is, so that the mod never has to be disabled and enabled again. */
+internal fun updateTarget(installed: ModMeta?, update: ModMeta): File? {
+    val file = installed?.file?.takeIf { it.isDirectory } ?: return null
+    // Add-ons live inside the mod they extend.
+    return file.takeIf { installed.artifact?.extends?.id == update.artifact?.extends?.id }
 }
 
 internal fun shouldEnableAfterInstall(

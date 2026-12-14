@@ -1,6 +1,7 @@
 package com.combat.nomm
 
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -21,6 +22,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -43,6 +45,9 @@ object LocalMods {
     var nosmrExportJob: Job? = null
 
     val refreshInProgress = Mutex(false)
+
+    /** Held while installed mods are scanned, moved or replaced. Otherwise a toggle could move files mid-update. */
+    val filesLock = Any()
 
 
     fun exportMods() {
@@ -331,7 +336,9 @@ object LocalMods {
         }
     }
 
-    fun loadInstalledModMetas() {
+    fun loadInstalledModMetas() = synchronized(filesLock) { scanInstalledMods() }
+
+    private fun scanInstalledMods() {
         val bepinexFolder = SettingsManager.bepInExFolder
         if (bepinexFolder == null || !isBepInExInstallationComplete(SettingsManager.gameFolder)) {
             isBepInExInstalled.value = false
@@ -395,25 +402,27 @@ object LocalMods {
         scan(plugins, true)
         scan(disabled, false)
 
-        mods.putAll(foundMods)
-        recalculateAllProblems()
+        recalculateAllProblems(foundMods)
     }
 
-    fun recalculateAllProblems() {
-        val modsWithProblems = mods.mapValues { (_, meta) ->
+    fun recalculateAllProblems(sourceMods: Map<String, ModMeta> = mods) {
+        val modsWithProblems = sourceMods.mapValues { (_, meta) ->
             val repoMod = RepoMods.mods.value[meta.id]
             val artifact = repoMod?.artifacts?.maxByOrNull { it.version }
             val hasUpdate =
                 artifact != null && meta.artifact?.version?.let { it < artifact.version } ?: true
 
-            val probs = meta.retrieveProblems()
+            val probs = meta.retrieveProblems(sourceMods)
             meta.copy(
                 hasUpdate = hasUpdate,
                 problems = probs,
             )
         }
-        mods.clear()
-        mods.putAll(modsWithProblems)
+        // Atomic, so that other threads never see an empty library.
+        Snapshot.withMutableSnapshot {
+            mods.clear()
+            mods.putAll(modsWithProblems)
+        }
     }
 
 
@@ -441,28 +450,10 @@ object LocalMods {
 
 
             RepoMods.installMod(
-                id,
+                ModMeta(id = id, artifact = Artifact(version = ver, downloadUrl = downloadUrl)),
                 downloadUrl,
-                hash
-            ) { dir ->
-                val metaData = ModMeta(
-                    id = id,
-                    artifact = Artifact(
-                        version = ver,
-                        downloadUrl = downloadUrl
-                    ),
-                )
-
-                runCatching {
-                    File(dir, "meta.json").writeText(json.encodeToString(metaData))
-                    LocalMods.refresh()
-                    if (SettingsManager.config.value.nosmr) {
-                        LocalMods.mods[id]?.enable()
-                    } else {
-                        LocalMods.mods[id]?.disable()
-                    }
-                }
-            }
+                hash,
+            ) { SettingsManager.config.value.nosmr }
         }
     }
 
@@ -488,7 +479,7 @@ object LocalMods {
 
     fun updateAll() {
         mods.forEach { (_, meta) ->
-            meta.update()
+            if (meta.hasUpdate) meta.update()
         }
     }
 }
@@ -543,13 +534,13 @@ data class ModMeta(
     @Transient val hasUpdate: Boolean = false,
     @Transient val problems: List<String> = emptyList(),
 ) {
-    fun retrieveProblems(): List<String> {
+    fun retrieveProblems(installedMods: Map<String, ModMeta> = LocalMods.mods): List<String> {
         if (enabled != true) return emptyList()
 
         val foundProblems = mutableListOf<String>()
 
         artifact?.dependencies?.forEach { dep ->
-            val depMod = LocalMods.mods[dep.id]
+            val depMod = installedMods[dep.id]
             if (depMod == null) {
                 foundProblems.add("Dependency ${dep.id} not found")
             } else if (depMod.enabled == false) {
@@ -558,7 +549,7 @@ data class ModMeta(
         }
 
         artifact?.extends?.id?.let { parentId ->
-            val parentMod = LocalMods.mods[parentId]
+            val parentMod = installedMods[parentId]
             if (parentMod == null) {
                 foundProblems.add("Extended $parentId not found")
             } else if (parentMod.enabled == false) {
@@ -605,7 +596,10 @@ data class ModMeta(
         }
     }
 
-    fun enable(visited: MutableSet<String> = mutableSetOf()): Boolean {
+    fun enable(visited: MutableSet<String> = mutableSetOf()): Boolean =
+        synchronized(LocalMods.filesLock) { moveToEnabled(visited) }
+
+    private fun moveToEnabled(visited: MutableSet<String>): Boolean {
         if (!visited.add(id)) return true
         val currentSelf = LocalMods.mods[id] ?: this
         val currentFile = currentSelf.file ?: return false
@@ -630,14 +624,17 @@ data class ModMeta(
         }
 
         if (currentFile.moveTo(targetDir)) {
-            LocalMods.updateModState(id, copy(file = targetDir, enabled = true))
+            LocalMods.updateModState(id, currentSelf.copy(file = targetDir, enabled = true))
             giveNOSMRnommpack()
             return true
         }
         return false
     }
 
-    fun disable(visited: MutableSet<String> = mutableSetOf()) {
+    fun disable(visited: MutableSet<String> = mutableSetOf()) =
+        synchronized(LocalMods.filesLock) { moveToDisabled(visited) }
+
+    private fun moveToDisabled(visited: MutableSet<String>) {
         if (!visited.add(id)) return
         val currentSelf = LocalMods.mods[id] ?: this
         val currentFile = currentSelf.file ?: return
@@ -652,15 +649,19 @@ data class ModMeta(
         val bepinexFolder = SettingsManager.bepInExFolder ?: return
         val destination = File(bepinexFolder, "disabledPlugins/${currentFile.name}")
         if (currentFile.moveTo(destination)) {
-            LocalMods.updateModState(id, copy(file = destination, enabled = false))
+            LocalMods.updateModState(id, currentSelf.copy(file = destination, enabled = false))
             giveNOSMRnommpack()
         }
     }
 
     fun uninstall() {
-        disable()
-        (LocalMods.mods[id]?.file ?: file)?.deleteRecursively()
-        LocalMods.updateModState(id, null)
+        // A running update would bring the mod back.
+        Installer.installStatuses.value[id]?.cancel()
+        synchronized(LocalMods.filesLock) {
+            disable()
+            (LocalMods.mods[id]?.file ?: file)?.deleteRecursively()
+            LocalMods.updateModState(id, null)
+        }
     }
 
     fun update() {
@@ -673,7 +674,7 @@ fun File.moveTo(destination: File): Boolean {
     if (this.canonicalPath == destination.canonicalPath) return true
 
     return runCatching {
-        destination.deleteRecursively()
+        if (destination.exists() && !destination.deleteRecursively()) return false
         destination.parentFile?.mkdirs()
         Files.move(
             toPath(),
@@ -683,11 +684,34 @@ fun File.moveTo(destination: File): Boolean {
         )
         true
     }.getOrElse {
-        runCatching {
-            this.copyRecursively(destination, overwrite = true)
-            this.deleteRecursively()
-            true
-        }.getOrDefault(false)
+        moveAcrossFilesystems(destination)
+    }
+}
+
+private fun File.moveAcrossFilesystems(destination: File): Boolean {
+    // Isolate on the source filesystem first: if any file inside is locked (e.g. game running),
+    // the atomic rename fails immediately without leaving the original half-deleted.
+    val parent = this.absoluteFile.parentFile ?: return false
+    val isolated = File(parent, ".nomm-move-${UUID.randomUUID()}")
+    val isolatedOk = runCatching {
+        Files.move(toPath(), isolated.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        true
+    }.getOrDefault(false)
+    if (!isolatedOk) return false
+
+    return try {
+        if (destination.exists() && !destination.deleteRecursively()) {
+            runCatching { Files.move(isolated.toPath(), toPath(), StandardCopyOption.ATOMIC_MOVE) }
+            return false
+        }
+        destination.parentFile?.mkdirs()
+        isolated.copyRecursively(destination, overwrite = true)
+        isolated.deleteRecursively()
+        true
+    } catch (_: Throwable) {
+        destination.deleteRecursively()
+        runCatching { Files.move(isolated.toPath(), toPath(), StandardCopyOption.ATOMIC_MOVE) }
+        false
     }
 }
 

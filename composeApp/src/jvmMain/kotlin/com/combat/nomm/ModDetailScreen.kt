@@ -30,6 +30,8 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import coil3.compose.AsyncImage
 import com.combat.nomm.ModType.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import nuclearoptionmodmanager.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
 
@@ -734,7 +736,7 @@ fun ModActions(
                     }
                 ) {
                     IconButton(
-                        onClick = { modMeta.uninstall() },
+                        onClick = { scope.launch(Dispatchers.IO) { modMeta.uninstall() } },
                         modifier = Modifier
                             .size(controlSize)
                             .clip(CircleShape).clipToBounds()
@@ -752,7 +754,9 @@ fun ModActions(
                 Switch(
                     checked = modMeta.enabled ?: false,
                     onCheckedChange = { isEnabled ->
-                        if (isEnabled) modMeta.enable() else modMeta.disable()
+                        scope.launch(Dispatchers.IO) {
+                            if (isEnabled) modMeta.enable() else modMeta.disable()
+                        }
                     },
                     modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
                     colors = if (error) SwitchDefaults.colors(
