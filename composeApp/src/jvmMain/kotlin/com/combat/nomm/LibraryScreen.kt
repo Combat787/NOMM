@@ -11,6 +11,8 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import nuclearoptionmodmanager.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
 
@@ -103,7 +105,7 @@ fun LibraryScreen(
                     DropdownMenuItem(
                         text = { Text("Enable all Mods") }, onClick = {
                             menuExpanded = false
-                            LocalMods.enableAll()
+                            scope.launch(Dispatchers.IO) { LocalMods.enableAll() }
                         }, leadingIcon = {
                             BadgedBox(
                                 badge = {
@@ -124,7 +126,7 @@ fun LibraryScreen(
                     DropdownMenuItem(
                         text = { Text("Disable all Mods") }, onClick = {
                             menuExpanded = false
-                            LocalMods.disableAll()
+                            scope.launch(Dispatchers.IO) { LocalMods.disableAll() }
                         }, leadingIcon = {
                             BadgedBox(
                                 badge = {
@@ -164,7 +166,7 @@ fun LibraryScreen(
 										DropdownMenuItem(
                         text = { Text("Uninstall all Mods") }, onClick = {
                             menuExpanded = false
-                            LocalMods.uninstallAll()
+                            scope.launch(Dispatchers.IO) { LocalMods.uninstallAll() }
                         }, leadingIcon = {
                             BadgedBox(
                                 badge = {
@@ -184,7 +186,7 @@ fun LibraryScreen(
                 }
             }
             Button(
-                onClick = { LocalMods.refresh() },
+                onClick = { scope.launch(Dispatchers.IO) { LocalMods.refresh() } },
                 modifier = Modifier.fillMaxHeight().pointerHoverIcon(PointerIcon.Hand),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.secondary,

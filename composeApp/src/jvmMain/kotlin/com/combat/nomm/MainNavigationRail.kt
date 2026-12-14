@@ -106,11 +106,19 @@ fun MainNavigationRail(
                                 contentDescription = null
                             )
                         } else {
-                            CircularProgressIndicator(
-                                progress = { bepinexState?.progress ?: 1f },
-                                modifier = Modifier.size(36.dp),
-                                strokeWidth = 4.dp,
-                            )
+                            val progress = bepinexState?.progress
+                            if (progress != null) {
+                                CircularProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier.size(36.dp),
+                                    strokeWidth = 4.dp,
+                                )
+                            } else {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(36.dp),
+                                    strokeWidth = 4.dp,
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(

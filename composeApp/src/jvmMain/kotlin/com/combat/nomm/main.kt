@@ -70,6 +70,9 @@ fun main(args: Array<String>) {
 
         LaunchedEffect(Unit) {
             initializeSevenZipNative()
+            SettingsManager.gameFolder?.let { folder ->
+                withContext(Dispatchers.IO) { Installer.cleanUpWorkDir(folder) }
+            }
             val initialFile = args.firstOrNull()
             if (initialFile != null && (initialFile.endsWith(".nomm.json") || initialFile.endsWith(".nommpack"))) {
                 LocalMods.importMods(PlatformFile(initialFile))

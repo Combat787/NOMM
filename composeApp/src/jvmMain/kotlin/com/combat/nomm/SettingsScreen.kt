@@ -36,6 +36,7 @@ import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
 import io.github.vinceglb.filekit.dialogs.openDirectoryPicker
 import io.github.vinceglb.filekit.filesDir
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -312,10 +313,12 @@ fun SettingsScreen() {
                     checked = currentConfig.nosmr,
                     onCheckedChange = { newHSV ->
                         SettingsManager.updateConfig(currentConfig.copy(nosmr = newHSV))
-                        if (SettingsManager.config.value.nosmr) {
-                            LocalMods.mods["NOSMR"]?.enable()
-                        } else {
-                            LocalMods.mods["NOSMR"]?.disable()
+                        scope.launch(Dispatchers.IO) {
+                            if (SettingsManager.config.value.nosmr) {
+                                LocalMods.mods["NOSMR"]?.enable()
+                            } else {
+                                LocalMods.mods["NOSMR"]?.disable()
+                            }
                         }
                     }
                 )
