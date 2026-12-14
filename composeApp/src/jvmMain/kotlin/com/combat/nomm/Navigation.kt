@@ -51,6 +51,7 @@ sealed interface ModNavigation : NavKey {
                 polymorphic(NavKey::class) {
                     subclass(Details::class)
                     subclass(Versions::class)
+                    subclass(Graph::class)
                     subclass(Dependencies::class)
                 }
             }
@@ -62,6 +63,9 @@ sealed interface ModNavigation : NavKey {
 
     @Serializable
     data object Versions : ModNavigation
+
+    @Serializable
+    data object Graph : ModNavigation
 
     @Serializable
     data class Dependencies(val version: Version) : ModNavigation

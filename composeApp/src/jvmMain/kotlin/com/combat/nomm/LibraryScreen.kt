@@ -11,6 +11,8 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import nuclearoptionmodmanager.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
 
@@ -20,11 +22,22 @@ fun LibraryScreen(
 ) {
     val repoMods by RepoMods.mods.collectAsState()
     val cachedManifest by SettingsManager.cachedManifest
+    val footprint by ModFootprintTracker.summary.collectAsState()
+    val installStatuses by Installer.installStatuses.collectAsState()
+    val bepinexStatus by Installer.bepinexStatus.collectAsState()
 
     var menuExpanded by remember { mutableStateOf(false) }
+    var sortExpanded by remember { mutableStateOf(false) }
+    var sortBy by remember { mutableStateOf(LibrarySortType.NAME) }
 
-    val sourceMods = remember(LocalMods.mods, repoMods, cachedManifest) {
-        LocalMods.mods.values.filter { it.id != "NOSMR" }.map { modMeta ->
+    val installedSnapshot = LocalMods.mods.toMap()
+
+    LaunchedEffect(installedSnapshot.keys) {
+        ModFootprintTracker.refreshAsync(installedSnapshot, SettingsManager.gameFolder)
+    }
+
+    val sourceMods = remember(installedSnapshot, repoMods, cachedManifest) {
+        installedSnapshot.values.filter { it.id != "NOSMR" }.map { modMeta ->
             repoMods[modMeta.id]
                 ?: cachedManifest.manifest.find { it.id == modMeta.id } ?: Extension(
                     id = modMeta.id,
@@ -39,17 +52,79 @@ fun LibraryScreen(
     }
 
     val filteredMods = rememberFilteredExtensions(sourceMods, ModsSearch.query, ModsSearch.selectedFilterTags)
-
-    
+    val sortedMods = remember(filteredMods, sortBy, footprint.modSizes, installedSnapshot) {
+        sortLibraryMods(filteredMods, sortBy, installedSnapshot, footprint.modSizes)
+    }
 
     ListScreen(
-        items = filteredMods,
+        items = sortedMods,
         key = { it.id },
         query = ModsSearch.query,
         onQueryChange = { ModsSearch.query = it },
         placeholder = "Search mods...",
         emptyMessage = "Nothing here. huh",
+        headerContent = if (sourceMods.isNotEmpty() || footprint.partialDownloadsBytes > 0L) {
+            {
+                LibraryFootprintCard(
+                    summary = footprint,
+                    modCount = sourceMods.size,
+                    repoMods = repoMods,
+                    canCleanPartialCache = installStatuses.isEmpty() && bepinexStatus == null,
+                    onCleanPartialCache = {
+                        scope.launch(Dispatchers.IO) {
+                            clearPartialDownloadsCache(SettingsManager.gameFolder)
+                            ModFootprintTracker.refreshAsync(LocalMods.mods, SettingsManager.gameFolder)
+                        }
+                    },
+                    onOpenMod = onOpenMod,
+                )
+            }
+        } else null,
         buttons = {
+            Box(contentAlignment = Alignment.TopCenter) {
+                Button(
+                    onClick = { sortExpanded = true },
+                    modifier = Modifier.fillMaxHeight().pointerHoverIcon(PointerIcon.Hand),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                    ),
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Icon(
+                        painterResource(Res.drawable.filter_list_24px),
+                        contentDescription = "Sort mods",
+                    )
+                }
+                val contentColor = MaterialTheme.colorScheme.onSecondary
+                val sortItemColors = MenuDefaults.itemColors(
+                    textColor = contentColor,
+                    leadingIconColor = contentColor,
+                    trailingIconColor = contentColor,
+                )
+                DropdownMenu(
+                    shape = MaterialTheme.shapes.small,
+                    offset = DpOffset(x = 0.dp, y = 4.dp),
+                    containerColor = MaterialTheme.colorScheme.secondary,
+                    expanded = sortExpanded,
+                    onDismissRequest = { sortExpanded = false },
+                ) {
+                    LibrarySortType.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            onClick = {
+                                sortBy = option
+                                sortExpanded = false
+                            },
+                            trailingIcon = if (sortBy == option) {
+                                { Icon(painterResource(Res.drawable.check_24px), null) }
+                            } else null,
+                            colors = sortItemColors,
+                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand),
+                        )
+                    }
+                }
+            }
 
             TagFilterDropdownMenu(filteredMods)
             Box(contentAlignment = Alignment.TopCenter) {

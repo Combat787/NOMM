@@ -414,6 +414,7 @@ object LocalMods {
         }
         mods.clear()
         mods.putAll(modsWithProblems)
+        ModFootprintTracker.refreshAsync(modsWithProblems, SettingsManager.gameFolder)
     }
 
 
