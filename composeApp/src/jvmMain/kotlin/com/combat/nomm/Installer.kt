@@ -1,27 +1,23 @@
 package com.combat.nomm
 
-import io.ktor.client.plugins.*
-import io.ktor.client.request.*
-import io.ktor.client.statement.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
-import net.sf.sevenzipjbinding.SevenZip
-import net.sf.sevenzipjbinding.SevenZipException
-import net.sf.sevenzipjbinding.util.ByteArrayStream
 import okio.ByteString.Companion.toByteString
 import java.io.File
-import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.util.*
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.min
-import kotlin.time.Duration.Companion.milliseconds
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.days
 
 object Installer {
+    private val PARTIAL_DOWNLOAD_LIFETIME = 7.days
+
     val locks = ConcurrentHashMap<String, Mutex>()
     val bepinexStatus = MutableStateFlow<TaskState?>(null)
     val installStatuses = MutableStateFlow<Map<String, TaskState>>(emptyMap())
@@ -29,40 +25,41 @@ object Installer {
     fun installMod(
         modId: String, url: String, dir: File,
         hash: String?,
+        gameFolder: File,
         isBepInEx: Boolean = false,
-        onError: (Exception) -> Unit = {},
+        onError: (Throwable) -> Unit = {},
         onSuccess: () -> Unit,
     ) {
         scope.launch {
-            val currentJob = coroutineContext[Job]
-            val cancelAction: () -> Unit = {
-                currentJob?.cancel()
-            }
+            // Never removed: two downloads of the same mod would write to the same partial file.
+            locks.getOrPut(modId) { Mutex() }.withLockOrSkip {
+                val workDir = workDirOf(gameFolder)
+                val download = File(workDir, partialDownloadName(modId, url))
+                var stagingDir: File? = null
+                val discardPartial = AtomicBoolean(false)
+                val currentJob = coroutineContext[Job]
+                val cancelAction: () -> Unit = {
+                    discardPartial.set(true)
+                    currentJob?.cancel()
+                }
 
-            updateState(modId, TaskState(TaskState.Phase.DOWNLOADING, 0f, true, cancelAction), isBepInEx)
+                updateState(modId, TaskState(TaskState.Phase.DOWNLOADING, onCancel = cancelAction), isBepInEx)
 
-            val mutex = locks.getOrPut(modId) { Mutex() }
-            var stagingDir: File? = null
-
-            try {
-                mutex.withLockOrSkip {
-                    val bytes = downloadWithRetry(modId, url, isBepInEx, cancelAction) { downloadedBytes ->
-                        if (hash == null || SettingsManager.config.value.ignoreHashMismatch) true else {
-                            val expected = hash.removePrefix("sha256:").hexToByteArray().toByteString()
-
-                            downloadedBytes.toByteString().sha256() == expected
-                        }
+                try {
+                    val sha256 = if (SettingsManager.config.value.ignoreHashMismatch) null else parseSha256(hash)
+                    withContext(Dispatchers.IO) { Files.createDirectories(workDir.toPath()) }
+                    downloadToFile(NetworkClient.client, url, download, sha256) { progress ->
+                        updateState(modId, TaskState(TaskState.Phase.DOWNLOADING, progress, cancelAction), isBepInEx)
                     }
 
-                    updateState(modId, TaskState(TaskState.Phase.EXTRACTING, null, true, cancelAction), isBepInEx)
-
-                    stagingDir = withContext(Dispatchers.IO) {
-                        Files.createTempDirectory("nomm-install-").toFile()
-                    }
+                    // The download is complete. If unpacking fails, the file is bad and must not be resumed.
+                    discardPartial.set(true)
+                    updateState(modId, TaskState(TaskState.Phase.EXTRACTING, onCancel = cancelAction), isBepInEx)
 
                     withContext(Dispatchers.IO) {
-                        val staging = stagingDir ?: error("Install staging directory was not created")
-                        extract(bytes, url, staging, isBepInEx)
+                        val staging = Files.createTempDirectory(workDir.toPath(), "staging-").toFile()
+                        stagingDir = staging
+                        extractArchive(download, fallbackFileName(url, modId), staging)
                         if (isBepInEx) {
                             validateBepInExStaging(staging)
                             mergeStagedFiles(staging, dir)
@@ -72,95 +69,53 @@ object Installer {
                     }
 
                     onSuccess()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.log("Install failed for $modId: ${e.message}")
-                runCatching { onError(e) }
-            } finally {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    stagingDir?.deleteRecursively()
-                }
-                locks.remove(modId, mutex)
-                clearStatus(modId, isBepInEx)
-            }
-        }
-    }
-
-    suspend fun downloadWithRetry(
-        modId: String, url: String, isBepInEx: Boolean,
-        cancelAction: () -> Unit, attempts: Int = 3,
-        checkHash: (ByteArray) -> Boolean,
-    ): ByteArray {
-        repeat(attempts) { i ->
-            try {
-                val bytes = NetworkClient.client.prepareGet(url) {
-                    onDownload { sent, total ->
-                        val p = if ((total ?: 0L) > 0) sent.toFloat() / total!! else null
-                        updateState(modId, TaskState(TaskState.Phase.DOWNLOADING, p, true, cancelAction), isBepInEx)
-                    }
-                }.execute { response ->
-                    response.readRawBytes()
-                }
-
-                val isValid = withContext(Dispatchers.Default) { checkHash(bytes) }
-                if (!isValid) throw Exception("Hash mismatch for $modId")
-
-                return bytes
-            } catch (e: Exception) {
-                if (e is CancellationException) {
-                    clearStatus(modId, isBepInEx)
+                } catch (e: CancellationException) {
                     throw e
-                }
-                if (i < attempts - 1) delay((1000L * (i + 1)).milliseconds)
-                else throw e
-            }
-        }
-        throw IllegalStateException("unreachable")
-    }
-
-    suspend fun extract(bytes: ByteArray, url: String, target: File, noOverwrite: Boolean) {
-        withContext(Dispatchers.IO) {
-            ByteArrayStream(bytes, false).use { inStream ->
-                val archive = try {
-                    SevenZip.openInArchive(null, inStream)
-                } catch (_: SevenZipException) {
-                    null
-                }
-
-                if (archive != null) {
-                    archive.use { arc ->
-                        val items = arc.simpleInterface.archiveItems
-                        items.forEach { item ->
-                            ensureActive()
-
-                            val file = resolveArchiveEntry(target, item.path)
-                            if (item.isFolder) {
-                                file.mkdirs()
-                            } else {
-                                if (!noOverwrite || !file.exists()) {
-                                    file.parentFile?.mkdirs()
-                                    FileOutputStream(file).use { out ->
-                                        item.extractSlow { data ->
-                                            if (!isActive) return@extractSlow -1
-
-                                            out.write(data)
-                                            data.size
-                                        }
-                                    }
-                                }
-                            }
+                } catch (e: Throwable) {
+                    // Includes errors such as a missing native library, so that no install ever stops silently.
+                    Log.log("Install failed for $modId: $e")
+                    runCatching { onError(e) }
+                } finally {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        stagingDir?.deleteRecursively()
+                        if (discardPartial.get()) {
+                            download.delete()
+                            etagFileOf(download).delete()
                         }
                     }
-                } else {
-                    ensureActive()
-                    val file = resolveArchiveEntry(target, url.substringAfterLast("/"))
-                    file.writeBytes(bytes)
+                    clearStatus(modId, isBepInEx)
                 }
             }
         }
     }
+
+    /** Removes leftovers of a crashed session. Recent partial downloads are kept so they can be resumed. */
+    fun cleanUpWorkDir(gameFolder: File) {
+        val workDir = workDirOf(gameFolder)
+        val oldest = System.currentTimeMillis() - PARTIAL_DOWNLOAD_LIFETIME.inWholeMilliseconds
+        val entries = workDir.listFiles() ?: return
+        entries.forEach { file ->
+            when {
+                file.isDirectory -> file.deleteRecursively()
+                file.name.endsWith(".etag") -> {
+                    val part = File(file.path.removeSuffix(".etag"))
+                    if (!part.exists() || part.lastModified() < oldest) file.delete()
+                }
+                file.lastModified() < oldest -> {
+                    file.delete()
+                    etagFileOf(file).delete()
+                }
+            }
+        }
+        workDir.delete()
+    }
+
+    // Inside the game folder so that moving a mod into place is a rename, even when the game is not on the system
+    // drive. It also keeps large downloads off Linux systems' in-memory /tmp.
+    private fun workDirOf(gameFolder: File) = File(gameFolder, ".nomm")
+
+    private fun partialDownloadName(modId: String, url: String): String =
+        "${(modId + "|" + url).encodeToByteArray().toByteString().sha256().hex().take(32)}.part"
 
     private fun validateBepInExStaging(stagingDir: File) {
         if (!File(stagingDir, "BepInEx").isDirectory) {
@@ -275,13 +230,35 @@ object Installer {
 
 data class TaskState(
     val phase: Phase,
-    val progress: Float? = 0f,
-    val isCancellable: Boolean = true,
+    val download: DownloadProgress? = null,
     val onCancel: (() -> Unit)? = null,
 ) {
     enum class Phase { DOWNLOADING, EXTRACTING }
 
+    /** Null when the duration of the current phase is unknown. */
+    val progress: Float?
+        get() = when (phase) {
+            Phase.DOWNLOADING -> download?.run { total?.takeIf { it > 0 }?.let { downloaded.toFloat() / it } }
+            Phase.EXTRACTING -> null
+        }
+
+    val description: String
+        get() = when (phase) {
+            Phase.DOWNLOADING -> download?.run {
+                val size = formatBytes(downloaded) + (total?.let { " / ${formatBytes(it)}" } ?: "")
+                "$size at ${formatBytes(bytesPerSecond)}/s"
+            } ?: "Connecting"
+
+            Phase.EXTRACTING -> "Installing"
+        }
+
     fun cancel() {
-        if (isCancellable) onCancel?.invoke()
+        onCancel?.invoke()
     }
+}
+
+internal fun formatBytes(bytes: Long): String = when {
+    bytes >= 1_000_000_000 -> "%.2f GB".format(Locale.ROOT, bytes / 1e9)
+    bytes >= 1_000_000 -> "%.1f MB".format(Locale.ROOT, bytes / 1e6)
+    else -> "${bytes / 1000} kB"
 }
