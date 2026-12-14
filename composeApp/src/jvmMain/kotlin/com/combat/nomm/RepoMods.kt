@@ -118,6 +118,7 @@ object RepoMods {
             url = url,
             dir = gameFolder,
             hash = null,
+            gameFolder = gameFolder,
             isBepInEx = true,
             onError = { error ->
                 reportNommError("BepInEx installation failed", error.message ?: "See the terminal for details.")
@@ -193,9 +194,10 @@ object RepoMods {
 
         }
     ) {
-        val gameFolderError = validateNuclearOptionGameFolder(SettingsManager.gameFolder)
-        if (gameFolderError != null) {
-            reportNommError("Cannot install mod", gameFolderError)
+        val gameFolder = SettingsManager.gameFolder
+        val gameFolderError = validateNuclearOptionGameFolder(gameFolder)
+        if (gameFolderError != null || gameFolder == null) {
+            reportNommError("Cannot install mod", gameFolderError ?: "The game folder is not configured.")
             return
         }
 
@@ -233,7 +235,7 @@ object RepoMods {
             return
         }
 
-        Installer.installMod(id, url, dir, hash, onError = {
+        Installer.installMod(id, url, dir, hash, gameFolder, onError = {
             if (wasEnabled) {
                 LocalMods.mods[id]?.enable()
             }

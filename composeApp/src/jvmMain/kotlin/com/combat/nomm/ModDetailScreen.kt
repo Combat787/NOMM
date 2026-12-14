@@ -557,40 +557,66 @@ fun ModActions(
         }
         when {
             taskState != null -> {
-                val animatedProgress by animateFloatAsState(
-                    targetValue = taskState.progress ?: 1f,
-                    label = "downloadProgress"
-                )
+                val progress = taskState.progress
+                val indicatorColor = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
 
                 Box(
                     modifier = Modifier.size(controlSize),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier.size(controlSize * 1.2f),
-                        strokeWidth = 3.dp,
-                        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    )
-
-                    IconButton(
-                        onClick = {
-                            taskState.cancel()
-                        },
-                        modifier = Modifier
-                            .size(controlSize)
-                            .clip(CircleShape).clipToBounds()
-                            .pointerHoverIcon(PointerIcon.Hand)
-                    ) {
-                        Icon(
-                            painter = if (taskState.phase == TaskState.Phase.DOWNLOADING)
-                                painterResource(Res.drawable.close_24px)
-                            else
-                                painterResource(Res.drawable.unarchive_24px),
-                            contentDescription = null,
-                            modifier = Modifier.size(iconSize / 2 * 3),
-                            tint = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    if (progress != null) {
+                        val animatedProgress by animateFloatAsState(
+                            targetValue = progress,
+                            label = "downloadProgress"
                         )
+                        CircularProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier.size(controlSize * 1.2f),
+                            strokeWidth = 3.dp,
+                            color = indicatorColor,
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(controlSize * 1.2f),
+                            strokeWidth = 3.dp,
+                            color = indicatorColor,
+                        )
+                    }
+
+                    TooltipBox(
+                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                            TooltipAnchorPosition.Above
+                        ),
+                        state = rememberTooltipState(),
+                        tooltip = {
+                            PlainTooltip(
+                                containerColor = if (error) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = if (error) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxWidth = Dp.Unspecified,
+                            ) {
+                                Text(taskState.description, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    ) {
+                        IconButton(
+                            onClick = {
+                                taskState.cancel()
+                            },
+                            modifier = Modifier
+                                .size(controlSize)
+                                .clip(CircleShape).clipToBounds()
+                                .pointerHoverIcon(PointerIcon.Hand)
+                        ) {
+                            Icon(
+                                painter = if (taskState.phase == TaskState.Phase.EXTRACTING)
+                                    painterResource(Res.drawable.unarchive_24px)
+                                else
+                                    painterResource(Res.drawable.close_24px),
+                                contentDescription = null,
+                                modifier = Modifier.size(iconSize / 2 * 3),
+                                tint = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }
