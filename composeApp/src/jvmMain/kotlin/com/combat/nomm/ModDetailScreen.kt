@@ -69,6 +69,11 @@ fun ModDetailScreen(
                 ModNavigation.Versions,
                 "Versions",
                 Res.drawable.list_24px,
+            ),
+            Triple(
+                ModNavigation.Graph,
+                "Dependencies",
+                Res.drawable.rule_24px,
             )
         ),
         title = mod.displayName,
@@ -115,6 +120,10 @@ fun ModDetailScreen(
                         backStack.add(ModNavigation.Dependencies(version))
                     }
                 }
+                entry<ModNavigation.Graph> {
+                    val activeVersion = modMeta?.artifact?.version ?: mod.artifacts.maxByOrNull { it.version }?.version
+                    ModVersionDependenciesContent(mod, activeVersion, onOpenMod)
+                }
                 entry<ModNavigation.Dependencies> { args ->
                     ModVersionDependenciesContent(mod, args.version, onOpenMod)
                 }
@@ -126,6 +135,8 @@ fun ModDetailScreen(
 @Composable
 fun ModDetails(modMeta: ModMeta?, mod: Extension, modDetailScreen: Boolean = false) {
     val latestGameVersion by RepoMods.latestGameVersion.collectAsState()
+    val footprint by ModFootprintTracker.summary.collectAsState()
+    val modDiskBytes = modMeta?.let { footprint.modSizes[it.id] }?.takeIf { it > 0L }
     val latestArtifactGameVersion = remember(mod) {
         mod.artifacts.maxByOrNull { it.version }?.gameVersion
     }
@@ -263,6 +274,14 @@ fun ModDetails(modMeta: ModMeta?, mod: Extension, modDetailScreen: Boolean = fal
                     "Local",
                     containerColor = MaterialTheme.colorScheme.onTertiary,
                     contentColor = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+
+            if (modDiskBytes != null) {
+                TagChip(
+                    formatDiskSize(modDiskBytes),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
 
@@ -1062,12 +1081,26 @@ fun ArtifactCard(
 @Composable
 fun ModVersionDependenciesContent(
     mod: Extension,
-    version: Version,
+    version: Version?,
     onOpenMod: (String) -> Unit,
 ) {
-    val artifact = mod.artifacts.find { it.version == version }
+    val artifact = version?.let { v -> mod.artifacts.find { it.version == v } }
+        ?: LocalMods.mods[mod.id]?.artifact
+        ?: mod.artifacts.maxByOrNull { it.version }
     val state = rememberLazyListState()
     val allMods by RepoMods.mods.collectAsState()
+    val footprint by ModFootprintTracker.summary.collectAsState()
+    val installedSnapshot = LocalMods.mods.toMap()
+
+    val dependencyGraph = remember(mod, version, allMods, installedSnapshot, footprint.modSizes) {
+        buildModDependencyGraph(
+            mod = mod,
+            targetVersion = version,
+            repoMods = allMods,
+            installedMods = installedSnapshot,
+            modSizes = footprint.modSizes,
+        )
+    }
 
     val dependents = remember(allMods, mod.id) {
         allMods.mapNotNull { (_, otherMod) ->
@@ -1098,6 +1131,10 @@ fun ModVersionDependenciesContent(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             state = state,
         ) {
+            item {
+                DependencyGraphCard(graph = dependencyGraph, onOpenMod = onOpenMod)
+            }
+
             if (artifact == null) {
                 item { Text("Artifact version not found.", color = MaterialTheme.colorScheme.error) }
                 return@LazyColumn

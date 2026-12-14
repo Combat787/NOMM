@@ -30,6 +30,7 @@ fun <T> ListScreen(
     placeholder: String = "Search mods...",
     emptyMessage: String = "Nothing here. huh",
     emptyContent: (@Composable () -> Unit)? = null,
+    headerContent: (@Composable () -> Unit)? = null,
     buttons: @Composable (RowScope.() -> Unit),
     items: List<T>,
     key: ((T) -> Any)? = null,
@@ -62,6 +63,12 @@ fun <T> ListScreen(
                         placeholder = placeholder,
                     )
                     buttons.invoke(this)
+                }
+            }
+
+            if (headerContent != null) {
+                item(key = "list-header-content") {
+                    headerContent()
                 }
             }
 
