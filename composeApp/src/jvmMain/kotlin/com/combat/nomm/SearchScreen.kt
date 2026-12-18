@@ -33,6 +33,7 @@ object ModsSearch {
     var query by mutableStateOf("")
     var selectedFilterTags by mutableStateOf(setOf<String>())
     var filterTags by mutableStateOf(listOf<TagFilter>())
+    var groupBy by mutableStateOf(GroupByType.NONE)
 }
 
 
@@ -66,11 +67,20 @@ fun SearchScreen(
 
 
     val filteredMods = rememberFilteredExtensions(sourceMods, ModsSearch.query, ModsSearch.selectedFilterTags)
-
+    val localModsSnapshot = LocalMods.mods.toMap()
+    val groupedMods = remember(filteredMods, ModsSearch.groupBy, localModsSnapshot) {
+        if (ModsSearch.groupBy == GroupByType.NONE) {
+            null
+        } else {
+            groupExtensions(filteredMods, ModsSearch.groupBy, localModsSnapshot)
+        }
+    }
 
 
     ListScreen(
         items = filteredMods,
+        groupedItems = groupedMods,
+        defaultCollapsed = ModsSearch.groupBy == GroupByType.TAGS,
         key = { it.id },
         query = ModsSearch.query,
         onQueryChange = { ModsSearch.query = it },
@@ -79,6 +89,10 @@ fun SearchScreen(
         buttons = {
 
             TagFilterDropdownMenu(filteredMods)
+            GroupByDropdownMenu(
+                selectedGroupBy = ModsSearch.groupBy,
+                onSelectGroupBy = { ModsSearch.groupBy = it }
+            )
 
             Button(
                 onClick = { RepoMods.fetchManifest() },

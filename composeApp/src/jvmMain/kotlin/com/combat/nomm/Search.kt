@@ -175,7 +175,7 @@ fun rememberFilteredExtensions(
         searchQuery = searchQuery,
         selectedTags,
         onBlankQuery = { items ->
-            items.filterByTags(selectedTags).sortedByDescending { it.downloadCount }
+            items.filterByTags(selectedTags).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName })
         },
         onFilterQuery = { items, query ->
             items.filterByTags(selectedTags).sortFilterByQuery(query, minSimilarity = 0.3) { ext, q ->
