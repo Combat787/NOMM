@@ -35,6 +35,12 @@ data class CachedManifest(
 
 
 @Serializable
+data class ModPreset(
+    val name: String,
+    val enabledModIds: Set<String> = emptySet(),
+)
+
+@Serializable
 data class Configuration(
     val theme: Theme = Theme.SYSTEM,
     val gamePath: String? = null,
@@ -59,6 +65,8 @@ data class Configuration(
     val neutralVariantColorHSVColor: HSVColor = HSVColor(0.3f, 1f),
     val errorColorHSVColor: HSVColor = HSVColor(0.3f, 1f),
     val placement: WindowPlacement = WindowPlacement.Floating,
+    val modPresets: List<ModPreset> = emptyList(),
+    val activePresetName: String? = null,
 )
 
 @OptIn(FlowPreview::class)

@@ -39,11 +39,19 @@ fun LibraryScreen(
     }
 
     val filteredMods = rememberFilteredExtensions(sourceMods, ModsSearch.query, ModsSearch.selectedFilterTags)
-
-    
+    val localModsSnapshot = LocalMods.mods.toMap()
+    val groupedMods = remember(filteredMods, ModsSearch.groupBy, localModsSnapshot) {
+        if (ModsSearch.groupBy == GroupByType.NONE) {
+            null
+        } else {
+            groupExtensions(filteredMods, ModsSearch.groupBy, localModsSnapshot)
+        }
+    }
 
     ListScreen(
         items = filteredMods,
+        groupedItems = groupedMods,
+        defaultCollapsed = ModsSearch.groupBy == GroupByType.TAGS,
         key = { it.id },
         query = ModsSearch.query,
         onQueryChange = { ModsSearch.query = it },
@@ -52,6 +60,11 @@ fun LibraryScreen(
         buttons = {
 
             TagFilterDropdownMenu(filteredMods)
+            GroupByDropdownMenu(
+                selectedGroupBy = ModsSearch.groupBy,
+                onSelectGroupBy = { ModsSearch.groupBy = it }
+            )
+            ModPresetsButton()
             Box(contentAlignment = Alignment.TopCenter) {
                 Button(
                     onClick = { menuExpanded = true },
