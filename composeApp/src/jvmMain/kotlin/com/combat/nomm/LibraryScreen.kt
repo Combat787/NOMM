@@ -20,6 +20,7 @@ fun LibraryScreen(
 ) {
     val repoMods by RepoMods.mods.collectAsState()
     val cachedManifest by SettingsManager.cachedManifest
+    val modDates by ModDatesRepository.modDates.collectAsState()
 
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -38,7 +39,14 @@ fun LibraryScreen(
         }
     }
 
-    val filteredMods = rememberFilteredExtensions(sourceMods, ModsSearch.query, ModsSearch.selectedFilterTags)
+    val filteredMods = rememberFilteredExtensions(
+        sourceMods,
+        ModsSearch.query,
+        ModsSearch.selectedFilterTags,
+        ModsSearch.sortBy,
+        ModsSearch.sortAscending,
+        modDates,
+    )
 
     
 
@@ -51,6 +59,7 @@ fun LibraryScreen(
         emptyMessage = "Nothing here. huh",
         buttons = {
 
+            ModSortDropdownMenu()
             TagFilterDropdownMenu(filteredMods)
             Box(contentAlignment = Alignment.TopCenter) {
                 Button(

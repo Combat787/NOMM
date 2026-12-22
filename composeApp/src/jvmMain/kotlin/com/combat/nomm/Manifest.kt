@@ -4,6 +4,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.ThreadLocalRandom
 
 typealias Manifest = List<Extension>
@@ -22,6 +24,8 @@ data class Extension(
     val imageHash: String? = null,
     val isClientOrServer: ModType? = null,
     val isAiAssisted: Boolean = false,
+    val uploadedAt: String? = null,
+    val updatedAt: String? = null,
     @Transient val real: Boolean = true
 )
 
@@ -48,6 +52,7 @@ data class Artifact(
     val extends: PackageReference? = null,
     val dependencies: List<PackageReference> = emptyList(),
     val incompatibilities: List<PackageReference> = emptyList(),
+    val publishedAt: String? = null,
 ) {
     val resolvedDownloadUrl: String? get() = downloadUrl ?: downloadURL
 }
@@ -127,6 +132,10 @@ fun fetchFakeManifest(): List<Extension> {
 
         val versionCount = rnd.nextInt(10, 30)
         val artifacts = ArrayList<Artifact>(versionCount)
+        val baseDaysAgo = rnd.nextLong(60, 730)
+        val uploadedInstant = Instant.now().minus(baseDaysAgo, ChronoUnit.DAYS)
+            .truncatedTo(ChronoUnit.SECONDS)
+        var latestInstant = uploadedInstant
 
         for (v in 0 until versionCount) {
             val depCount = rnd.nextInt(10, 20)
@@ -140,6 +149,13 @@ fun fetchFakeManifest(): List<Extension> {
                 incompats.add(PackageReference(allIds[rnd.nextInt(modCount)], Version(1, rnd.nextInt(10), 0)))
             }
             val fastHash = java.lang.Long.toHexString(rnd.nextLong()) + java.lang.Long.toHexString(rnd.nextLong())
+            val artifactInstant = if (v == 0) {
+                uploadedInstant
+            } else {
+                latestInstant.plus(rnd.nextLong(1, 20), ChronoUnit.DAYS)
+                    .coerceAtMost(Instant.now().truncatedTo(ChronoUnit.SECONDS))
+            }
+            latestInstant = artifactInstant
 
             artifacts.add(Artifact(
                 fileName = "$pkgId-$v.zip",
@@ -151,7 +167,8 @@ fun fetchFakeManifest(): List<Extension> {
                 hash = fastHash,
                 extends = null,
                 dependencies = deps,
-                incompatibilities = incompats
+                incompatibilities = incompats,
+                publishedAt = artifactInstant.toString(),
             ))
         }
 
@@ -170,6 +187,8 @@ fun fetchFakeManifest(): List<Extension> {
             authors = listOf(author),
             artifacts = artifacts,
             downloadCount = rnd.nextInt(1, 100000000),
+            uploadedAt = uploadedInstant.toString(),
+            updatedAt = latestInstant.toString(),
             real = false,
         ))
     }

@@ -164,18 +164,85 @@ fun List<Extension>.filterByTags(selectedTags: Set<String>): List<Extension> {
     return filter { ext -> selectedTags.all { tag -> tag in ext.tags.map { normalizeTag(it) } } }
 }
 
+enum class ModSortType(val label: String, val defaultAscending: Boolean) {
+    DOWNLOADS("Downloads", false),
+    LAST_UPDATED("Date Updated", false),
+    DATE_UPLOADED("Date Uploaded", false),
+    NAME("Name", true);
+}
+
+fun List<Extension>.sortExtensions(
+    sortBy: ModSortType,
+    ascending: Boolean,
+    modDates: Map<String, ModDateInfo>,
+): List<Extension> {
+    val comparator = when (sortBy) {
+        ModSortType.DOWNLOADS -> {
+            val countComparator = if (ascending) {
+                compareBy<Extension, Int?>(nullsLast()) { it.downloadCount }
+            } else {
+                compareBy<Extension, Int?>(nullsLast(reverseOrder())) { it.downloadCount }
+            }
+            countComparator.thenBy { it.displayName.lowercase() }
+        }
+
+        ModSortType.LAST_UPDATED -> {
+            val dateComparator = if (ascending) {
+                compareBy<Extension, java.time.Instant?>(nullsLast()) { modDates[it.id]?.updatedAt }
+            } else {
+                compareBy<Extension, java.time.Instant?>(nullsLast(reverseOrder())) { modDates[it.id]?.updatedAt }
+            }
+            dateComparator
+                .thenBy(nullsLast(reverseOrder())) { it.downloadCount }
+                .thenBy { it.displayName.lowercase() }
+        }
+
+        ModSortType.DATE_UPLOADED -> {
+            val dateComparator = if (ascending) {
+                compareBy<Extension, java.time.Instant?>(nullsLast()) { modDates[it.id]?.uploadedAt }
+            } else {
+                compareBy<Extension, java.time.Instant?>(nullsLast(reverseOrder())) { modDates[it.id]?.uploadedAt }
+            }
+            dateComparator
+                .thenBy(nullsLast(reverseOrder())) { it.downloadCount }
+                .thenBy { it.displayName.lowercase() }
+        }
+
+        ModSortType.NAME -> {
+            val nameComparator = if (ascending) {
+                compareBy<Extension> { it.displayName.lowercase() }
+            } else {
+                compareByDescending<Extension> { it.displayName.lowercase() }
+            }
+            nameComparator.thenBy { it.id.lowercase() }
+        }
+    }
+    return sortedWith(comparator)
+}
+
 @Composable
 fun rememberFilteredExtensions(
     allMods: List<Extension>,
     searchQuery: String,
     selectedTags: Set<String> = emptySet(),
+    sortBy: ModSortType = ModSortType.DOWNLOADS,
+    sortAscending: Boolean = sortBy.defaultAscending,
+    modDates: Map<String, ModDateInfo> = emptyMap(),
 ): List<Extension> {
+    val relevantDates = if (sortBy == ModSortType.LAST_UPDATED || sortBy == ModSortType.DATE_UPLOADED) {
+        modDates
+    } else {
+        emptyMap()
+    }
     return rememberFilteredList(
         allItems = allMods,
         searchQuery = searchQuery,
         selectedTags,
+        sortBy,
+        sortAscending,
+        relevantDates,
         onBlankQuery = { items ->
-            items.filterByTags(selectedTags).sortedByDescending { it.downloadCount }
+            items.filterByTags(selectedTags).sortExtensions(sortBy, sortAscending, relevantDates)
         },
         onFilterQuery = { items, query ->
             items.filterByTags(selectedTags).sortFilterByQuery(query, minSimilarity = 0.3) { ext, q ->

@@ -30,7 +30,7 @@ object RepoMods {
         fetchManifest()
     }
 
-    fun fetchManifest() {
+    fun fetchManifest(retryFailedDates: Boolean = false) {
         scope.launch {
             mutex.withLockOrSkip({
                 Log.log("Manifest fetch already in progress, skipping")
@@ -58,6 +58,7 @@ object RepoMods {
                     val distinctMods = fetched.distinctBy { it.id }.associateBy { it.id }
                     ModsSearch.filterTags = distinctMods.map { it.value }.commonTagFilters()
                     mods.value = distinctMods
+                    ModDatesRepository.syncForManifest(distinctMods.values, retryFailed = retryFailedDates)
                     latestGameVersion.value = fetched.latestGameVersion()
                     ServerBrowser.modHashLookup = buildModHashLookup(mods.value.map { it.value })
                 } finally {
