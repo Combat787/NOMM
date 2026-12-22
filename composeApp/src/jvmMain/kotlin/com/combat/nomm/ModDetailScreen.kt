@@ -31,7 +31,9 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import coil3.compose.AsyncImage
 import com.combat.nomm.ModType.*
 import nuclearoptionmodmanager.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
+import java.time.Instant
 
 
 @Composable
@@ -48,6 +50,10 @@ fun ModDetailScreen(
     if (mod == null) {
         LaunchedEffect(Unit) { onBack() }
         return
+    }
+
+    LaunchedEffect(mod.id) {
+        ModDatesRepository.prioritizeMod(mod)
     }
 
     val backStack = rememberNavBackStack(ModNavigation.config, ModNavigation.Details)
@@ -126,187 +132,299 @@ fun ModDetailScreen(
 @Composable
 fun ModDetails(modMeta: ModMeta?, mod: Extension, modDetailScreen: Boolean = false) {
     val latestGameVersion by RepoMods.latestGameVersion.collectAsState()
+    val allModDates by ModDatesRepository.modDates.collectAsState()
+    val isSyncing by ModDatesRepository.isSyncing.collectAsState()
+    val dateInfo = allModDates[mod.id]
     val latestArtifactGameVersion = remember(mod) {
         mod.artifacts.maxByOrNull { it.version }?.gameVersion
     }
+    val modOnManifest = modMeta == null || !modMeta.isUnidentified
+    val showDatesRow = modOnManifest && (
+        dateInfo?.uploadedAt != null ||
+            dateInfo?.updatedAt != null ||
+            (isSyncing && dateInfo?.resolved != true)
+        )
 
-    Row(
-        modifier = Modifier.height(IntrinsicSize.Min),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        val modOnManifest = modMeta == null || !modMeta.isUnidentified
-        if (modOnManifest) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Icon(painterResource(Res.drawable.download_24px), null, Modifier.size(24.dp))
-                Text(
-                    mod.downloadCount.toString(),
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    maxLines = 1
-                )
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (modOnManifest) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(painterResource(Res.drawable.download_24px), null, Modifier.size(24.dp))
+                    Text(
+                        mod.downloadCount.toString(),
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                Icon(painterResource(Res.drawable.computer_24px), null, Modifier.size(24.dp))
             }
-        } else {
-            Icon(painterResource(Res.drawable.computer_24px), null, Modifier.size(24.dp))
-        }
-        modMeta?.isUnidentified?.let {
-            if (!it) {
+            modMeta?.isUnidentified?.let {
+                if (!it) {
+                    VerticalDivider(modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp))
+                    Text(
+                        mod.id,
+                        style = MaterialTheme.typography.labelMedium, maxLines = 1
+                    )
+                }
+            }
+
+            if (latestGameVersion != null || mod.tags.isNotEmpty() || !modOnManifest) {
                 VerticalDivider(modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp))
-                Text(
-                    mod.id,
-                    style = MaterialTheme.typography.labelMedium, maxLines = 1
-                )
             }
-        }
 
-        if (latestGameVersion != null || mod.tags.isNotEmpty() || !modOnManifest) {
-            VerticalDivider(modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp))
-        }
+            OverflowRow(
+                spacing = 8.dp,
+                overflowSpacing = 4.dp,
+                overflowBadge = { count, overflowedContent ->
+                    TooltipBox(
+                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                            TooltipAnchorPosition.Above
+                        ),
+                        state = rememberTooltipState(),
+                        tooltip = {
+                            DisableSelection {
 
-        OverflowRow(
-            spacing = 8.dp,
-            overflowSpacing = 4.dp,
-            overflowBadge = { count, overflowedContent ->
-                TooltipBox(
-                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                        TooltipAnchorPosition.Above
-                    ),
-                    state = rememberTooltipState(),
-                    tooltip = {
-                        DisableSelection {
-
-                            PlainTooltip(
-                                containerColor = MaterialTheme.colorScheme.onSurface,
-                                contentColor = MaterialTheme.colorScheme.surface
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                PlainTooltip(
+                                    containerColor = MaterialTheme.colorScheme.onSurface,
+                                    contentColor = MaterialTheme.colorScheme.surface
                                 ) {
-                                    overflowedContent()
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        overflowedContent()
+                                    }
                                 }
                             }
                         }
+                    ) {
+                        TagChip("+$count")
                     }
-                ) {
-                    TagChip("+$count")
                 }
-            }
-        ) {
-            if (latestArtifactGameVersion != null) {
-                val version = Version.fromString(latestArtifactGameVersion)
-                val tagColors = when {
-                    version == latestGameVersion -> Pair(
-                        MaterialTheme.colorScheme.onTertiary,
-                        MaterialTheme.colorScheme.tertiary
-                    )
+            ) {
+                if (latestArtifactGameVersion != null) {
+                    val version = Version.fromString(latestArtifactGameVersion)
+                    val tagColors = when {
+                        version == latestGameVersion -> Pair(
+                            MaterialTheme.colorScheme.onTertiary,
+                            MaterialTheme.colorScheme.tertiary
+                        )
 
-                    (version.compareTo(
-                        latestGameVersion ?: Version(0, 0, 0),
-                        2
-                    ) == 0) -> Pair(
-                        MaterialTheme.colorScheme.onTertiary,
-                        MaterialTheme.colorScheme.tertiary
-                    )
+                        (version.compareTo(
+                            latestGameVersion ?: Version(0, 0, 0),
+                            2
+                        ) == 0) -> Pair(
+                            MaterialTheme.colorScheme.onTertiary,
+                            MaterialTheme.colorScheme.tertiary
+                        )
 
-                    else -> Pair(MaterialTheme.colorScheme.onError, MaterialTheme.colorScheme.error)
-                }
-                val hoverColors = when {
-                    version == latestGameVersion -> Pair(
-                        MaterialTheme.colorScheme.tertiaryContainer,
-                        MaterialTheme.colorScheme.onTertiaryContainer
-                    )
+                        else -> Pair(MaterialTheme.colorScheme.onError, MaterialTheme.colorScheme.error)
+                    }
+                    val hoverColors = when {
+                        version == latestGameVersion -> Pair(
+                            MaterialTheme.colorScheme.tertiaryContainer,
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        )
 
-                    (version.compareTo(
-                        latestGameVersion ?: Version(0, 0, 0),
-                        2
-                    ) == 0) -> Pair(
-                        MaterialTheme.colorScheme.tertiaryContainer,
-                        MaterialTheme.colorScheme.onTertiaryContainer
-                    )
+                        (version.compareTo(
+                            latestGameVersion ?: Version(0, 0, 0),
+                            2
+                        ) == 0) -> Pair(
+                            MaterialTheme.colorScheme.tertiaryContainer,
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        )
 
-                    else -> Pair(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-                }
-                TooltipBox(
-                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                        TooltipAnchorPosition.Above
-                    ),
-                    state = rememberTooltipState(),
-                    tooltip = {
-                        DisableSelection {
-                            PlainTooltip(
-                                containerColor = hoverColors.first,
-                                contentColor = hoverColors.second,
-                            ) {
-                                Text(
-                                    if (latestGameVersion == version) "Latest release targets the latest game update $latestGameVersion." else
-                                        "Latest release targets game $latestArtifactGameVersion, latest game update is $latestGameVersion.",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
+                        else -> Pair(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                    TooltipBox(
+                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                            TooltipAnchorPosition.Above
+                        ),
+                        state = rememberTooltipState(),
+                        tooltip = {
+                            DisableSelection {
+                                PlainTooltip(
+                                    containerColor = hoverColors.first,
+                                    contentColor = hoverColors.second,
+                                ) {
+                                    Text(
+                                        if (latestGameVersion == version) "Latest release targets the latest game update $latestGameVersion." else
+                                            "Latest release targets game $latestArtifactGameVersion, latest game update is $latestGameVersion.",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
                             }
                         }
+                    ) {
+
+                        TagChip(
+                            version.toString(),
+                            tagColors.first, tagColors.second
+                        )
+
                     }
-                ) {
-
-                    TagChip(
-                        version.toString(),
-                        tagColors.first, tagColors.second
-                    )
-
                 }
-            }
 
-            if (!modOnManifest) {
-                TagChip(
-                    "Local",
-                    containerColor = MaterialTheme.colorScheme.onTertiary,
-                    contentColor = MaterialTheme.colorScheme.tertiary,
-                )
-            }
+                if (!modOnManifest) {
+                    TagChip(
+                        "Local",
+                        containerColor = MaterialTheme.colorScheme.onTertiary,
+                        contentColor = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
 
-            val isClient = when (mod.isClientOrServer) {
-                BOTH -> true
-                SERVER -> false
-                CLIENT -> true
-                null -> false
-            }
+                val isClient = when (mod.isClientOrServer) {
+                    BOTH -> true
+                    SERVER -> false
+                    CLIENT -> true
+                    null -> false
+                }
 
-            val isServer = when (mod.isClientOrServer) {
-                BOTH -> true
-                SERVER -> true
-                CLIENT -> false
-                null -> false
-            }
-            if (isClient) {
-                TagChip(
-                    "Client",
-                    containerColor = MaterialTheme.colorScheme.onTertiary,
-                    contentColor = MaterialTheme.colorScheme.tertiary,
-                )
-            }
+                val isServer = when (mod.isClientOrServer) {
+                    BOTH -> true
+                    SERVER -> true
+                    CLIENT -> false
+                    null -> false
+                }
+                if (isClient) {
+                    TagChip(
+                        "Client",
+                        containerColor = MaterialTheme.colorScheme.onTertiary,
+                        contentColor = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
 
-            if (isServer) {
-                TagChip(
-                    "Server",
-                    containerColor = MaterialTheme.colorScheme.onTertiary,
-                    contentColor = MaterialTheme.colorScheme.tertiary,
-                )
-            }
-            if (mod.isAiAssisted) {
-                TagChip(
-                    "AI Assisted",
-                    containerColor = MaterialTheme.colorScheme.onTertiary,
-                    contentColor = MaterialTheme.colorScheme.tertiary,
-                )
-            }
-            mod.tags.forEach { tag ->
-                TagChip(tag, enabled = (normalizeTag(tag) != "mod") && !modDetailScreen) {
-                    ModsSearch.selectedFilterTags += normalizeTag(tag)
+                if (isServer) {
+                    TagChip(
+                        "Server",
+                        containerColor = MaterialTheme.colorScheme.onTertiary,
+                        contentColor = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+                if (mod.isAiAssisted) {
+                    TagChip(
+                        "AI Assisted",
+                        containerColor = MaterialTheme.colorScheme.onTertiary,
+                        contentColor = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+                mod.tags.forEach { tag ->
+                    TagChip(tag, enabled = (normalizeTag(tag) != "mod") && !modDetailScreen) {
+                        ModsSearch.selectedFilterTags += normalizeTag(tag)
+                    }
                 }
             }
         }
+
+        if (showDatesRow) {
+            val pending = isSyncing && dateInfo?.resolved != true
+            val uploadedAt = dateInfo?.uploadedAt
+            val updatedAt = dateInfo?.updatedAt
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (uploadedAt != null) {
+                    ModDateBadge(
+                        icon = Res.drawable.upload_24px,
+                        label = "Uploaded ${formatModDate(uploadedAt)}",
+                        tooltip = "Uploaded: ${formatModDateTime(uploadedAt)}",
+                    )
+                } else if (pending) {
+                    ModDatePlaceholder(icon = Res.drawable.upload_24px, label = "Uploaded …")
+                }
+
+                if (updatedAt != null) {
+                    ModDateBadge(
+                        icon = Res.drawable.pace_24px,
+                        label = "Updated ${formatModDate(updatedAt)}",
+                        tooltip = "Last updated: ${formatModDateTime(updatedAt)}",
+                    )
+                } else if (pending) {
+                    ModDatePlaceholder(icon = Res.drawable.pace_24px, label = "Updated …")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModDateBadge(
+    icon: DrawableResource,
+    label: String,
+    tooltip: String,
+) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+            TooltipAnchorPosition.Above
+        ),
+        state = rememberTooltipState(),
+        tooltip = {
+            DisableSelection {
+                PlainTooltip(
+                    containerColor = MaterialTheme.colorScheme.onSurface,
+                    contentColor = MaterialTheme.colorScheme.surface
+                ) {
+                    Text(
+                        text = tooltip,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                painterResource(icon),
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModDatePlaceholder(
+    icon: DrawableResource,
+    label: String,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            painterResource(icon),
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -863,6 +981,11 @@ fun ModVersionsContent(
     val sortedArtifacts = remember(mod.artifacts) {
         mod.artifacts.sortedByDescending { it.version }
     }
+    val urlDates by ModDatesRepository.urlDates.collectAsState()
+
+    LaunchedEffect(mod.id) {
+        ModDatesRepository.ensureAllArtifactsLoaded(mod)
+    }
 
     val modMeta = LocalMods.mods[mod.id]
 
@@ -890,6 +1013,7 @@ fun ModVersionsContent(
                     artifact = artifact,
                     isInstalled = isInstalled,
                     isAnyInstalled = modMeta?.artifact != null,
+                    publishedAt = resolveArtifactPublishedAt(artifact, urlDates),
                     onInstall = { if (mod.real) RepoMods.installMod(mod.id, artifact.version) },
                     onViewDependencies = { onOpenDependencies(artifact.version) })
             }
@@ -922,6 +1046,7 @@ fun ArtifactCard(
     onInstall: () -> Unit,
     onViewDependencies: () -> Unit,
     isAnyInstalled: Boolean,
+    publishedAt: Instant? = null,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
@@ -937,14 +1062,27 @@ fun ArtifactCard(
                 Column(
                     modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "${artifact.version}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "${artifact.version}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (publishedAt != null) {
+                            ModDateBadge(
+                                icon = Res.drawable.pace_24px,
+                                label = "Published: ${formatModDate(publishedAt)}",
+                                tooltip = "Published: ${formatModDateTime(publishedAt)}",
+                            )
+                        }
+                    }
                     Text(
                         text = "Hash: ${artifact.hash ?: "N/A"}",
                         style = MaterialTheme.typography.bodyMedium,

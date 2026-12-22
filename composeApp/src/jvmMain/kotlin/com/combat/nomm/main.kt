@@ -115,6 +115,7 @@ fun main(args: Array<String>) {
                                 SettingsManager.updateConfig(SettingsManager.config.value.copy(placement = windowState.placement))
                                 SettingsManager.saveConfig()
                                 SettingsManager.saveCachedManifest()
+                                ModDatesRepository.saveCache()
                                 SteamDiscovery.shutdown()
                             }
                         } catch (e: TimeoutCancellationException) {

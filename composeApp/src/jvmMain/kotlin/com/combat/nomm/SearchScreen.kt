@@ -33,6 +33,8 @@ object ModsSearch {
     var query by mutableStateOf("")
     var selectedFilterTags by mutableStateOf(setOf<String>())
     var filterTags by mutableStateOf(listOf<TagFilter>())
+    var sortBy by mutableStateOf(ModSortType.DOWNLOADS)
+    var sortAscending by mutableStateOf(ModSortType.DOWNLOADS.defaultAscending)
 }
 
 
@@ -43,6 +45,7 @@ fun SearchScreen(
     val allMods by RepoMods.mods.collectAsState()
     val isLoading by RepoMods.isLoading.collectAsState()
     val manifestError by RepoMods.manifestError.collectAsState()
+    val modDates by ModDatesRepository.modDates.collectAsState()
 
     val sourceMods = remember(allMods) { allMods.minus("NOSMR").values.toList() }
 
@@ -65,7 +68,14 @@ fun SearchScreen(
     } else null
 
 
-    val filteredMods = rememberFilteredExtensions(sourceMods, ModsSearch.query, ModsSearch.selectedFilterTags)
+    val filteredMods = rememberFilteredExtensions(
+        sourceMods,
+        ModsSearch.query,
+        ModsSearch.selectedFilterTags,
+        ModsSearch.sortBy,
+        ModsSearch.sortAscending,
+        modDates,
+    )
 
 
 
@@ -78,10 +88,11 @@ fun SearchScreen(
         emptyContent = emptyContent,
         buttons = {
 
+            ModSortDropdownMenu()
             TagFilterDropdownMenu(filteredMods)
 
             Button(
-                onClick = { RepoMods.fetchManifest() },
+                onClick = { RepoMods.fetchManifest(retryFailedDates = true) },
                 modifier = Modifier.fillMaxHeight().clip(MaterialTheme.shapes.small).clipToBounds()
                     .pointerHoverIcon(PointerIcon.Hand),
                 colors = ButtonDefaults.buttonColors(
@@ -98,6 +109,129 @@ fun SearchScreen(
         }
     ) { ext ->
         ModItem(mod = ext, onClick = { onNavigateToMod(ext.id) })
+    }
+}
+
+@Composable
+fun ModSortDropdownMenu() {
+    var sortByExpanded by remember { mutableStateOf(false) }
+    val isSyncing by ModDatesRepository.isSyncing.collectAsState()
+    val syncProgress by ModDatesRepository.syncProgress.collectAsState()
+    val contentColor = MaterialTheme.colorScheme.onSecondary
+    val itemColors = MenuDefaults.itemColors(
+        textColor = contentColor,
+        leadingIconColor = contentColor,
+        trailingIconColor = contentColor,
+    )
+
+    Box(contentAlignment = Alignment.TopCenter) {
+        Button(
+            onClick = { sortByExpanded = true },
+            modifier = Modifier
+                .fillMaxHeight()
+                .clip(MaterialTheme.shapes.small)
+                .clipToBounds()
+                .pointerHoverIcon(PointerIcon.Hand),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.secondary,
+                contentColor = MaterialTheme.colorScheme.onSecondary,
+            ),
+            shape = MaterialTheme.shapes.small,
+        ) {
+            BadgedBox(
+                badge = {
+                    Badge(
+                        containerColor = MaterialTheme.colorScheme.onSecondary,
+                        contentColor = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.offset((4).dp, (-4).dp)
+                    ) {
+                        Icon(
+                            painterResource(
+                                when (ModsSearch.sortBy) {
+                                    ModSortType.DOWNLOADS -> Res.drawable.download_24px
+                                    ModSortType.LAST_UPDATED -> Res.drawable.pace_24px
+                                    ModSortType.DATE_UPLOADED -> Res.drawable.upload_24px
+                                    ModSortType.NAME -> Res.drawable.list_24px
+                                }
+                            ),
+                            contentDescription = ModsSearch.sortBy.label,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            ) {
+                Icon(
+                    painterResource(Res.drawable.filter_list_24px),
+                    contentDescription = "Sort by"
+                )
+            }
+        }
+
+        DropdownMenu(
+            shape = MaterialTheme.shapes.small,
+            offset = DpOffset(x = 0.dp, y = 4.dp),
+            containerColor = MaterialTheme.colorScheme.secondary,
+            expanded = sortByExpanded,
+            onDismissRequest = { sortByExpanded = false },
+        ) {
+            ModSortType.entries.forEach { option ->
+                val iconRes = when (option) {
+                    ModSortType.DOWNLOADS -> Res.drawable.download_24px
+                    ModSortType.LAST_UPDATED -> Res.drawable.pace_24px
+                    ModSortType.DATE_UPLOADED -> Res.drawable.upload_24px
+                    ModSortType.NAME -> Res.drawable.list_24px
+                }
+                DropdownMenuItem(
+                    text = { Text(option.label) },
+                    onClick = {
+                        if (ModsSearch.sortBy != option) {
+                            ModsSearch.sortBy = option
+                            ModsSearch.sortAscending = option.defaultAscending
+                        }
+                        sortByExpanded = false
+                    },
+                    leadingIcon = { Icon(painterResource(iconRes), null) },
+                    trailingIcon = if (ModsSearch.sortBy == option) {
+                        { Icon(painterResource(Res.drawable.check_24px), null) }
+                    } else null,
+                    colors = itemColors,
+                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
+                )
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.2f),
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+
+            val orderLabel = when (ModsSearch.sortBy) {
+                ModSortType.DOWNLOADS -> if (ModsSearch.sortAscending) "Order: Lowest first" else "Order: Highest first"
+                ModSortType.LAST_UPDATED, ModSortType.DATE_UPLOADED -> if (ModsSearch.sortAscending) "Order: Oldest first" else "Order: Newest first"
+                ModSortType.NAME -> if (ModsSearch.sortAscending) "Order: A → Z" else "Order: Z → A"
+            }
+            DropdownMenuItem(
+                text = { Text(orderLabel) },
+                onClick = {
+                    ModsSearch.sortAscending = !ModsSearch.sortAscending
+                },
+                leadingIcon = { Icon(painterResource(Res.drawable.sync_alt_24px), null) },
+                colors = itemColors,
+                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
+            )
+
+            if (isSyncing && syncProgress.second > 0) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.2f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+                Text(
+                    text = "Syncing dates (${syncProgress.first}/${syncProgress.second})...",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.8f),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
     }
 }
 

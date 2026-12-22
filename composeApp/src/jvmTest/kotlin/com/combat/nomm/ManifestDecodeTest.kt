@@ -99,5 +99,41 @@ class ManifestDecodeTest {
         assertEquals(2, manifest.size)
         assertEquals("https://x.com/a.zip", manifest[0].artifacts.single().resolvedDownloadUrl)
         assertEquals("https://x.com/b.zip", manifest[1].artifacts.single().resolvedDownloadUrl)
+        assertNull(manifest[0].uploadedAt)
+        assertNull(manifest[0].updatedAt)
+        assertNull(manifest[0].artifacts.single().publishedAt)
+    }
+
+    @Test
+    fun `manifest with optional date fields decodes cleanly`() {
+        val manifest = json.decodeFromString<Manifest>(
+            """
+            [
+              {
+                "id": "dated-mod",
+                "displayName": "Dated Mod",
+                "uploadedAt": "2026-01-10T08:00:00Z",
+                "updatedAt": "2026-12-19T14:30:00Z",
+                "artifacts": [
+                  {
+                    "version": "1.0.0",
+                    "downloadUrl": "https://x.com/1.zip",
+                    "publishedAt": "2026-01-10T08:00:00Z"
+                  },
+                  {
+                    "version": "2.0.0",
+                    "downloadUrl": "https://x.com/2.zip",
+                    "publishedAt": "2026-12-19T14:30:00Z"
+                  }
+                ]
+              }
+            ]
+            """.trimIndent()
+        )
+        val ext = manifest.single()
+        assertEquals("2026-01-10T08:00:00Z", ext.uploadedAt)
+        assertEquals("2026-12-19T14:30:00Z", ext.updatedAt)
+        assertEquals("2026-01-10T08:00:00Z", ext.artifacts[0].publishedAt)
+        assertEquals("2026-12-19T14:30:00Z", ext.artifacts[1].publishedAt)
     }
 }
