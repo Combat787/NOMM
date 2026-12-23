@@ -61,6 +61,17 @@ fun LaunchOptionDialog(onDismiss: () -> Unit, onCopy: (String) -> Unit) {
     )
 }
 
+internal fun <T> dismissCriticalEntry(
+    entries: MutableList<Triple<AnnotatedString, AnnotatedString, T?>>,
+    entry: Triple<AnnotatedString, AnnotatedString, T?>,
+    onRemoved: (T) -> Unit,
+): Boolean {
+    val index = entries.indexOfLast { it === entry }
+    if (index < 0) return false
+    entries.removeAt(index).third?.let(onRemoved)
+    return true
+}
+
 @Composable
 @OptIn(ExperimentalComposeUiApi::class)
 fun Dialogs() {
@@ -112,11 +123,10 @@ fun Dialogs() {
     }
 
 
-    SettingsManager.criticalInformation.lastOrNull()?.let { (criticalInformation, additional) ->
-        CriticalDialog(criticalInformation, additional) {
-            SettingsManager.criticalInformation.removeLast().third?.resume(Unit)
+    SettingsManager.criticalInformation.lastOrNull()?.let { entry ->
+        CriticalDialog(entry.first, entry.second) {
+            dismissCriticalEntry(SettingsManager.criticalInformation, entry) { it.resume(Unit) }
         }
-
     }
 
 
@@ -256,14 +266,19 @@ fun UpdateDialog(
 @Composable
 fun CriticalDialog(criticalInformation: AnnotatedString, additional: AnnotatedString, onDismiss: () -> Unit) {
     val isModUpdateDialog = criticalInformation.contains("Available Mod Update")
+    var dismissed by remember(criticalInformation, additional) { mutableStateOf(false) }
+    val dismissOnce = {
+        if (!dismissed) {
+            dismissed = true
+            onDismiss()
+        }
+    }
 
     AlertDialog(
         modifier = Modifier
             .fillMaxWidth(0.85f)
             .fillMaxHeight(0.85f),
-        onDismissRequest = {
-            onDismiss()
-        },
+        onDismissRequest = dismissOnce,
         title = {
             Text(
                 text = criticalInformation,
@@ -317,13 +332,16 @@ fun CriticalDialog(criticalInformation: AnnotatedString, additional: AnnotatedSt
         confirmButton = {
             if (isModUpdateDialog) {
                 Button(onClick = {
-                    LocalMods.updateAll()
-                    onDismiss()
+                    if (!dismissed) {
+                        dismissed = true
+                        LocalMods.updateAll()
+                        onDismiss()
+                    }
                 }) {
                     Text("Update All")
                 }
             }
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = dismissOnce) {
                 Text("Dismiss")
             }
         }
