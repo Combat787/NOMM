@@ -44,6 +44,14 @@ object LocalMods {
 
     val refreshInProgress = Mutex(false)
 
+    // Used when downgrading mods to prevent the immediate "Update Available" popup after
+    private var updatePromptDisabled: Boolean = false
+    fun setUpdatePromptDisabled(u: Boolean) {
+        updatePromptDisabled = u
+    }
+    fun isUpdatePromptDisabled(): Boolean {
+        return updatePromptDisabled
+    }
 
     fun exportMods() {
         scope.launch {

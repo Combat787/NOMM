@@ -309,7 +309,10 @@ fun ServerActions(
                 },
             ) {
                 IconButton(
-                    onClick = { ServerBrowser.installMissingMods(entry) },
+                    onClick = {
+                        LocalMods.setUpdatePromptDisabled(true)
+                        ServerBrowser.installMissingMods(entry)
+                    },
                     modifier = Modifier.size(controlSize).clip(CircleShape).clipToBounds()
                         .pointerHoverIcon(PointerIcon.Hand),
                 ) {
