@@ -65,6 +65,11 @@ object RepoMods {
                 }
             }
 
+            if (LocalMods.isUpdatePromptDisabled()) {
+                LocalMods.setUpdatePromptDisabled(false)
+                return@launch
+            }
+
             val updatable =
                 LocalMods.mods.filter { it.value.hasUpdate && (Installer.installStatuses.value[it.value.id] == null) }
                 .mapNotNull { mods.value[it.key] }

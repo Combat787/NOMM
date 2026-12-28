@@ -996,7 +996,11 @@ fun ArtifactCard(
                             }
                         ) {
                             IconButton(
-                                onClick = onInstall,
+                                onClick =
+                                    {
+                                        LocalMods.setUpdatePromptDisabled(true)
+                                        onInstall()
+                                    },
                                 modifier = Modifier.size(40.dp).clip(CircleShape).clipToBounds()
                                     .pointerHoverIcon(PointerIcon.Hand)
                             ) {
