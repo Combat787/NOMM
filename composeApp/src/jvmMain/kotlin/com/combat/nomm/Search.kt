@@ -164,6 +164,35 @@ fun List<Extension>.filterByTags(selectedTags: Set<String>): List<Extension> {
     return filter { ext -> selectedTags.all { tag -> tag in ext.tags.map { normalizeTag(it) } } }
 }
 
+/** Game version group by mod id. Installed mods use their installed release, others their latest one. */
+fun List<Extension>.gameVersionsById(installedMods: Map<String, ModMeta> = emptyMap()): Map<String, Version> =
+    mapNotNull { ext ->
+        val version = installedMods[ext.id]?.artifact?.gameVersionGroup() ?: ext.gameVersionGroup()
+        version?.let { ext.id to it }
+    }.toMap()
+
+fun List<Extension>.filterByGameVersions(
+    selectedVersions: Set<Version>,
+    gameVersions: Map<String, Version>,
+): List<Extension> {
+    if (selectedVersions.isEmpty()) return this
+    return filter { gameVersions[it.id] in selectedVersions }
+}
+
+fun List<Extension>.gameVersionCounts(gameVersions: Map<String, Version>): Map<Version, Int> =
+    mapNotNull { gameVersions[it.id] }.groupingBy { it }.eachCount()
+
+@Composable
+fun rememberGameVersions(
+    mods: List<Extension>,
+    installedMods: Map<String, ModMeta> = emptyMap(),
+): Map<String, Version> {
+    val gameVersions by remember(mods, installedMods) {
+        derivedStateOf { mods.gameVersionsById(installedMods) }
+    }
+    return gameVersions
+}
+
 @Composable
 fun rememberFilteredExtensions(
     allMods: List<Extension>,

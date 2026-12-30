@@ -32,6 +32,7 @@ private val FilterMenuWindowMargin = 64.dp
 object ModsSearch {
     var query by mutableStateOf("")
     var selectedFilterTags by mutableStateOf(setOf<String>())
+    var selectedGameVersions by mutableStateOf(setOf<Version>())
     var filterTags by mutableStateOf(listOf<TagFilter>())
 }
 
@@ -65,7 +66,11 @@ fun SearchScreen(
     } else null
 
 
-    val filteredMods = rememberFilteredExtensions(sourceMods, ModsSearch.query, ModsSearch.selectedFilterTags)
+    val gameVersions = rememberGameVersions(sourceMods)
+    val matchingMods = rememberFilteredExtensions(sourceMods, ModsSearch.query, ModsSearch.selectedFilterTags)
+    val filteredMods = remember(matchingMods, ModsSearch.selectedGameVersions, gameVersions) {
+        matchingMods.filterByGameVersions(ModsSearch.selectedGameVersions, gameVersions)
+    }
 
 
 
@@ -78,7 +83,7 @@ fun SearchScreen(
         emptyContent = emptyContent,
         buttons = {
 
-            TagFilterDropdownMenu(filteredMods)
+            ModFilterDropdownMenu(gameVersions, matchingMods, filteredMods)
 
             Button(
                 onClick = { RepoMods.fetchManifest() },
@@ -102,7 +107,9 @@ fun SearchScreen(
 }
 
 @Composable
-fun TagFilterDropdownMenu(
+fun ModFilterDropdownMenu(
+    gameVersions: Map<String, Version>,
+    matchingMods: List<Extension>,
     filteredMods: List<Extension>,
 ) {
     val density = LocalDensity.current
@@ -112,6 +119,7 @@ fun TagFilterDropdownMenu(
         (windowHeightPx - filterAnchorBottomPx - FilterMenuWindowMargin.roundToPx()).toDp().coerceAtLeast(0.dp)
     }
     var filterExpanded by remember { mutableStateOf(false) }
+    val selectedFilterCount = ModsSearch.selectedFilterTags.size + ModsSearch.selectedGameVersions.size
 
     Box(
         contentAlignment = Alignment.TopCenter,
@@ -135,14 +143,14 @@ fun TagFilterDropdownMenu(
         ) {
             BadgedBox(
                 badge = {
-                    if (ModsSearch.selectedFilterTags.isNotEmpty()) {
+                    if (selectedFilterCount > 0) {
                         Badge(
                             containerColor = MaterialTheme.colorScheme.onSecondary,
                             contentColor = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.offset((4).dp, (-4).dp)
                         ) {
                             Text(
-                                ModsSearch.selectedFilterTags.size.toString(),
+                                selectedFilterCount.toString(),
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }
@@ -165,6 +173,32 @@ fun TagFilterDropdownMenu(
             offset = DpOffset(x = 0.dp, y = 4.dp),
             containerColor = MaterialTheme.colorScheme.secondary,
         ) {
+            val versionCounts = remember(matchingMods, gameVersions) {
+                matchingMods.gameVersionCounts(gameVersions)
+            }
+            // Selections are shared between screens, so keep selected versions listed even if no mod here matches.
+            val versionOptions = (gameVersions.values.toSet() + ModsSearch.selectedGameVersions).sortedDescending()
+            if (versionOptions.isNotEmpty()) {
+                FilterMenuHeader("Game version")
+                versionOptions.forEach { gameVersion ->
+                    val isSelected = gameVersion in ModsSearch.selectedGameVersions
+                    FilterMenuItem(
+                        label = gameVersion.toString(),
+                        count = versionCounts[gameVersion] ?: 0,
+                        isSelected = isSelected,
+                        onClick = {
+                            if (isSelected) {
+                                ModsSearch.selectedGameVersions -= gameVersion
+                            } else {
+                                ModsSearch.selectedGameVersions += gameVersion
+                            }
+                        }
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSecondary)
+                FilterMenuHeader("Tags")
+            }
+
             val tagCounts = remember(filteredMods) {
                 filteredMods.fold(ModsSearch.filterTags.associate {
                     Pair(it.tag, 0)
@@ -179,42 +213,66 @@ fun TagFilterDropdownMenu(
             }
             ModsSearch.filterTags.forEach { tagFilter ->
                 val isSelected = tagFilter.tag in ModsSearch.selectedFilterTags
-                DropdownMenuItem(
-                    text = { Text(tagFilter.label) },
+                FilterMenuItem(
+                    label = tagFilter.label,
+                    count = tagCounts[tagFilter.tag] ?: 0,
+                    isSelected = isSelected,
                     onClick = {
                         if (isSelected) {
                             ModsSearch.selectedFilterTags -= tagFilter.tag
                         } else {
                             ModsSearch.selectedFilterTags += tagFilter.tag
                         }
-                    },
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(
-                                if (isSelected) Res.drawable.check_box_24px
-                                else Res.drawable.check_box_outline_blank_24px
-                            ),
-                            contentDescription = null
-                        )
-                    },
-                    trailingIcon = {
-                        Text(
-                            tagCounts[tagFilter.tag].toString(),
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.End
-                        )
-                    },
-                    colors =
-                        MenuDefaults.itemColors(
-                            textColor = MaterialTheme.colorScheme.onSecondary,
-                            leadingIconColor = MaterialTheme.colorScheme.onSecondary,
-                            trailingIconColor = MaterialTheme.colorScheme.onSecondary
-                        ),
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
+                    }
                 )
             }
         }
     }
+}
+
+@Composable
+private fun FilterMenuHeader(text: String) {
+    Text(
+        text,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSecondary,
+    )
+}
+
+@Composable
+private fun FilterMenuItem(
+    label: String,
+    count: Int,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        onClick = onClick,
+        leadingIcon = {
+            Icon(
+                painter = painterResource(
+                    if (isSelected) Res.drawable.check_box_24px
+                    else Res.drawable.check_box_outline_blank_24px
+                ),
+                contentDescription = null
+            )
+        },
+        trailingIcon = {
+            Text(
+                count.toString(),
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.End
+            )
+        },
+        colors = MenuDefaults.itemColors(
+            textColor = MaterialTheme.colorScheme.onSecondary,
+            leadingIconColor = MaterialTheme.colorScheme.onSecondary,
+            trailingIconColor = MaterialTheme.colorScheme.onSecondary
+        ),
+        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
+    )
 }
 
 @Composable

@@ -100,6 +100,10 @@ fun Extension.isOutdated(latestGameVersion: Version?): Boolean {
     return gameVersion < latestGameVersion
 }
 
+fun Artifact.gameVersionGroup(): Version? = gameVersion?.let(::parseGameVersion)?.truncated(2)
+
+fun Extension.gameVersionGroup(): Version? = artifacts.maxByOrNull { it.version }?.gameVersionGroup()
+
 private fun parseGameVersion(value: String): Version? =
     runCatching { Version.fromString(value) }.getOrNull()
 
