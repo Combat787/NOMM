@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.DpOffset
@@ -38,7 +39,14 @@ fun LibraryScreen(
         }
     }
 
-    val filteredMods = rememberFilteredExtensions(sourceMods, ModsSearch.query, ModsSearch.selectedFilterTags)
+    // LocalMods.mods is updated in place, so derivedStateOf is needed to notice mods being toggled.
+    val visibleMods by remember(sourceMods) {
+        derivedStateOf {
+            if (ModsSearch.showEnabledOnly) sourceMods.filterEnabled(LocalMods.mods) else sourceMods
+        }
+    }
+
+    val filteredMods = rememberFilteredExtensions(visibleMods, ModsSearch.query, ModsSearch.selectedFilterTags)
 
     
 
@@ -48,10 +56,15 @@ fun LibraryScreen(
         query = ModsSearch.query,
         onQueryChange = { ModsSearch.query = it },
         placeholder = "Search mods...",
-        emptyMessage = "Nothing here. huh",
+        emptyMessage = when {
+            !ModsSearch.showEnabledOnly -> "Nothing here. huh"
+            visibleMods.isEmpty() -> "No enabled mods"
+            else -> "No matching enabled mods"
+        },
         buttons = {
 
             TagFilterDropdownMenu(filteredMods)
+            EnabledOnlyButton()
             Box(contentAlignment = Alignment.TopCenter) {
                 Button(
                     onClick = { menuExpanded = true },
@@ -200,5 +213,36 @@ fun LibraryScreen(
         }
     ) { ext ->
         ModItem(mod = ext, onClick = { onOpenMod(ext.id) })
+    }
+}
+
+@Composable
+private fun EnabledOnlyButton() {
+    val isActive = ModsSearch.showEnabledOnly
+
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+        modifier = Modifier.fillMaxHeight().clip(MaterialTheme.shapes.small),
+        state = rememberTooltipState(),
+        tooltip = {
+            PlainTooltip(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            ) {
+                Text("Enabled only", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    ) {
+        Button(
+            onClick = { ModsSearch.showEnabledOnly = !isActive },
+            modifier = Modifier.fillMaxHeight().pointerHoverIcon(PointerIcon.Hand),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                contentColor = if (isActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondary,
+            ),
+            shape = MaterialTheme.shapes.small,
+        ) {
+            Icon(painterResource(Res.drawable.check_24px), contentDescription = "Enabled only")
+        }
     }
 }

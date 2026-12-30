@@ -33,6 +33,7 @@ object ModsSearch {
     var query by mutableStateOf("")
     var selectedFilterTags by mutableStateOf(setOf<String>())
     var filterTags by mutableStateOf(listOf<TagFilter>())
+    var showEnabledOnly by mutableStateOf(false)
 }
 
 
