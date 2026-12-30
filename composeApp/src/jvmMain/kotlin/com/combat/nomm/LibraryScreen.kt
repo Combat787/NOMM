@@ -38,7 +38,11 @@ fun LibraryScreen(
         }
     }
 
-    val filteredMods = rememberFilteredExtensions(sourceMods, ModsSearch.query, ModsSearch.selectedFilterTags)
+    val gameVersions = rememberGameVersions(sourceMods, LocalMods.mods)
+    val matchingMods = rememberFilteredExtensions(sourceMods, ModsSearch.query, ModsSearch.selectedFilterTags)
+    val filteredMods = remember(matchingMods, ModsSearch.selectedGameVersions, gameVersions) {
+        matchingMods.filterByGameVersions(ModsSearch.selectedGameVersions, gameVersions)
+    }
 
     
 
@@ -51,7 +55,7 @@ fun LibraryScreen(
         emptyMessage = "Nothing here. huh",
         buttons = {
 
-            TagFilterDropdownMenu(filteredMods)
+            ModFilterDropdownMenu(gameVersions, matchingMods, filteredMods)
             Box(contentAlignment = Alignment.TopCenter) {
                 Button(
                     onClick = { menuExpanded = true },

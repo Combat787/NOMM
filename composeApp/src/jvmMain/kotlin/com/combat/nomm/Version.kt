@@ -48,6 +48,9 @@ class Version(vararg components: Int) : Comparable<Version> {
         return 0
     }
 
+    fun truncated(significant: Int): Version =
+        Version(*IntArray(significant) { parts.getOrElse(it) { 0 } })
+
     companion object {
 
         fun fromString(string: String): Version {
