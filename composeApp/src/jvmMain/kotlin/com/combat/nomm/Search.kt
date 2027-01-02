@@ -164,6 +164,9 @@ fun List<Extension>.filterByTags(selectedTags: Set<String>): List<Extension> {
     return filter { ext -> selectedTags.all { tag -> tag in ext.tags.map { normalizeTag(it) } } }
 }
 
+fun List<Extension>.filterEnabled(installedMods: Map<String, ModMeta>): List<Extension> =
+    filter { installedMods[it.id]?.enabled == true }
+
 @Composable
 fun rememberFilteredExtensions(
     allMods: List<Extension>,
